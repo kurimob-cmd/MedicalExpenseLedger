@@ -85,6 +85,10 @@
   th{ color:var(--sub); font-size:12px; }
   .note{ font-size:12px; color:var(--sub); line-height:1.8; margin-top:10px; }
   .hidden{ display:none !important; }
+  .warn{ background:#fff7e0; border:1px solid #e3c878; color:#6b5410; border-radius:12px; padding:12px 14px; margin-bottom:12px; font-size:13.5px; line-height:1.7; }
+  .warn button{ margin-top:8px; min-height:44px; padding:8px 16px; border-radius:10px; border:2px solid #c9a83c; background:#fff; color:#6b5410; font-weight:800; font-size:14px; cursor:pointer; }
+  .income-row{ margin-top:12px; }
+  .income-row label{ margin-top:0; }
 
 /* a11y: focus ring / touch targets / reduced motion */
 :focus-visible{outline:3px solid #1a73e8;outline-offset:2px}
@@ -112,6 +116,7 @@ input[type=text],input[type=number],input[type=date],select{min-height:44px}
 </header>
 <main>
   <div class="feedback" id="feedback" aria-live="polite" hidden></div>
+  <div class="warn hidden" id="backupWarn" role="alert"></div>
   <div class="tabs">
     <button class="tab active" data-view="list" id="tabList"></button>
     <button class="tab" data-view="summary" id="tabSummary"></button>
@@ -145,6 +150,7 @@ input[type=text],input[type=number],input[type=date],select{min-height:44px}
         <div><label id="lbAmount" for="fAmount"></label><input type="number" id="fAmount" inputmode="numeric" min="0"></div>
         <div><label id="lbReimb" for="fReimb"></label><input type="number" id="fReimb" inputmode="numeric" min="0"></div>
       </div>
+      <p class="note" id="reimbNote"></p>
       <label id="lbMemo" for="fMemo"></label>
       <textarea id="fMemo" maxlength="200"></textarea>
       <div class="form-err" id="formErr" aria-live="polite"></div>
@@ -173,6 +179,7 @@ input[type=text],input[type=number],input[type=date],select{min-height:44px}
     <div class="card">
       <h3 id="dataTitle" style="font-size:15px;margin-bottom:6px;"></h3>
       <p class="note" id="dataDesc" style="margin-top:0;"></p>
+      <p class="note" id="lastExportInfo"></p>
       <button class="btn primary" id="csvExportBtn"></button>
       <button class="btn ghost" id="aggExportBtn"></button>
       <button class="btn ghost" id="csvImportBtn"></button>
@@ -188,7 +195,14 @@ const $ = s => document.querySelector(s);
 const REC_KEY = "medicalexpenseledger.records.v1";
 const LANG_KEY = "medicalexpenseledger.lang";
 const CATS = ["treatment", "care", "medicine", "other"];
-const THRESHOLD = 100000;
+const SETTINGS_KEY = "medicalexpenseledger.settings.v1";
+let settings = { incomeByYear: {}, lastExportAt: null };
+try { const st = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"); if (st && typeof st === "object") settings = Object.assign(settings, st); } catch (e) {}
+if (!settings.incomeByYear || typeof settings.incomeByYear !== "object") settings.incomeByYear = {};
+function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
+function income() { const v = Number(settings.incomeByYear[curYear]); return v > 0 ? v : null; }
+function threshold() { const inc = income(); return (inc !== null && inc < 2000000) ? Math.floor(inc * 0.05) : 100000; }
+function effReimb(r) { return Math.min(r.reimb || 0, r.amount || 0); }
 
 const STR = {
   ja: {
@@ -200,7 +214,13 @@ const STR = {
     emptyYear: "この年の記録はありません。",
     yearLabel: "{0}年",
     paidTotal: "支払った医療費", reimbTotal: "補てん額", netLabel: "差引",
-    toGo: "10万円まであと {0}", over: "10万円を超えています", progressLabel: "医療費控除の目安10万円までの進み具合",
+    toGo: "{1}まであと {0}", over: "{0}を超えています", progressLabel: "医療費控除の目安までの進み具合",
+    lbIncome: "総所得金額等（円・任意）", incomeHint: "200万円未満なら足切りは総所得金額等の5%。未入力のときは10万円で計算します。",
+    reimbCapNote: "補てん額は、その領収書の支払額を上限として差し引きます（超えた分は他の医療費からは引けません）。",
+    excessNote: "支払額を超えた補てん額 {0} は計算から除いています。",
+    backupWarnNever: "まだCSVを書き出していません。Safariでは、しばらく操作がないとブラウザ内の記録が消えることがあります。データタブからCSVを書き出して控えを残しましょう。",
+    backupWarnOld: "最後のCSV書き出しから30日以上たっています（{0}）。Safariでは、しばらく操作がないとブラウザ内の記録が消えることがあります。CSVを書き出して控えを更新しましょう。",
+    backupGo: "データタブを開く", lastExport: "最後のCSV書き出し：{0}", lastExportNever: "CSV書き出し：まだありません",
     estDeduction: "控除額の目安 {0}",
     lbDate: "支払日", lbPerson: "受診した人", lbFacility: "病院・薬局など", lbCategory: "医療費の区分",
     lbAmount: "支払った金額（円）", lbReimb: "補てん額（円）", lbMemo: "メモ",
@@ -214,9 +234,9 @@ const STR = {
     calcTitle: "控除額の計算",
     calcPaid: "支払った医療費の合計", calcReimb: "補てん額の合計", calcNet: "差引（支払 − 補てん）",
     calcBase: "差し引く金額", calcDeduction: "医療費控除の額（目安）",
-    calcNote: "※ 多くの人は「差引 − 10万円」が控除額です。総所得金額等が200万円未満の人は「差引 − 総所得金額等×5%」となり、10万円より小さい金額を差し引く場合があります。上限は200万円。最終的な判断は税務署・税理士にご確認ください。",
+    calcNote: "※ 足切りは、総所得金額等が200万円以上（または未入力）なら10万円、200万円未満なら総所得金額等の5%です。補てん額は領収書ごとに支払額を上限として差し引きます。控除額の上限は200万円。最終的な判断は税務署・税理士にご確認ください。",
     dataTitle: "データの管理",
-    dataDesc: "記録はこのブラウザの中だけに保存されます。CSVで書き出して、バックアップやExcelでの確認に使えます。",
+    dataDesc: "記録はこのブラウザの中だけに保存されます。Safariでは、しばらく操作がないと記録が消えることがあるため、定期的にCSVで書き出して控えを残してください。",
     csvExport: "全記録をCSVで書き出す", aggExport: "集計表をCSVで書き出す", csvImport: "CSVを読み込む", wipe: "すべての記録を削除",
     imported: "{0}件を読み込みました。", importFailed: "CSVを読み込めませんでした。形式を確認してください。",
     needFields: "受診した人・病院・薬局・金額を入れてください。"
@@ -230,7 +250,13 @@ const STR = {
     emptyYear: "No records for this year.",
     yearLabel: "{0}",
     paidTotal: "Total paid", reimbTotal: "Reimbursed", netLabel: "Net",
-    toGo: "{0} to reach ¥100,000", over: "Over ¥100,000", progressLabel: "Progress toward the ¥100,000 medical expense deduction threshold",
+    toGo: "{0} to reach {1}", over: "Over {0}", progressLabel: "Progress toward the medical expense deduction threshold",
+    lbIncome: "Total income (JPY, optional)", incomeHint: "Under ¥2,000,000, the threshold is 5% of income. Left empty, ¥100,000 is used.",
+    reimbCapNote: "Reimbursement is subtracted only up to the amount paid on that receipt (any excess cannot offset other expenses).",
+    excessNote: "{0} of reimbursement above the amount paid is excluded from the calculation.",
+    backupWarnNever: "You have not exported a CSV yet. In Safari, browser-stored records can be deleted after a period without interaction. Export a CSV from the Data tab to keep a backup.",
+    backupWarnOld: "More than 30 days since your last CSV export ({0}). In Safari, browser-stored records can be deleted after a period without interaction. Export a CSV to refresh your backup.",
+    backupGo: "Open Data tab", lastExport: "Last CSV export: {0}", lastExportNever: "CSV export: never",
     estDeduction: "Est. deduction {0}",
     lbDate: "Date paid", lbPerson: "Person treated", lbFacility: "Hospital / pharmacy", lbCategory: "Category",
     lbAmount: "Amount paid (JPY)", lbReimb: "Reimbursed (JPY)", lbMemo: "Memo",
@@ -244,9 +270,9 @@ const STR = {
     calcTitle: "Deduction calculation",
     calcPaid: "Total paid", calcReimb: "Total reimbursed", calcNet: "Net (paid − reimbursed)",
     calcBase: "Amount subtracted", calcDeduction: "Est. deduction",
-    calcNote: "* For most people the deduction is net − ¥100,000. If your total income is under ¥2,000,000, 5% of income is subtracted instead, which can be less than ¥100,000. Cap is ¥2,000,000. Please confirm with a tax office or accountant.",
+    calcNote: "* The threshold is ¥100,000 if total income is ¥2,000,000 or more (or not entered), and 5% of income if under ¥2,000,000. Reimbursement is capped at the amount paid on each receipt. Deduction cap is ¥2,000,000. Please confirm with a tax office or accountant.",
     dataTitle: "Manage data",
-    dataDesc: "Records are stored only in this browser. Export a CSV for backup or spreadsheet checks.",
+    dataDesc: "Records are stored only in this browser. In Safari they can be deleted after a period without interaction, so export a CSV regularly to keep a backup.",
     csvExport: "Export all records (CSV)", aggExport: "Export summary table (CSV)", csvImport: "Import CSV", wipe: "Delete all records",
     imported: "Imported {0} records.", importFailed: "Could not import the CSV. Please check the format.",
     needFields: "Please fill in person, facility, and amount."
@@ -265,14 +291,15 @@ let personFilter = "all";
 let editingId = null;
 let curCat = "treatment";
 
-function save() { localStorage.setItem(REC_KEY, JSON.stringify(records)); }
+function save() { localStorage.setItem(REC_KEY, JSON.stringify(records)); if (typeof renderBackupWarn === "function" && document.querySelector("#backupWarn")) renderBackupWarn(); }
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 function todayStr() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function yearRecs() { return records.filter(r => (r.date || "").startsWith(String(curYear))); }
 function totals(list) {
   return {
     paid: list.reduce((a, r) => a + (r.amount || 0), 0),
-    reimb: list.reduce((a, r) => a + (r.reimb || 0), 0)
+    reimb: list.reduce((a, r) => a + effReimb(r), 0),
+    excess: list.reduce((a, r) => a + Math.max(0, (r.reimb || 0) - (r.amount || 0)), 0)
   };
 }
 function escapeHtml(x) { return String(x ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
@@ -293,7 +320,8 @@ function applyLang() {
   $("#dataTitle").textContent = s.dataTitle; $("#dataDesc").textContent = s.dataDesc;
   $("#csvExportBtn").textContent = s.csvExport; $("#aggExportBtn").textContent = s.aggExport;
   $("#csvImportBtn").textContent = s.csvImport; $("#wipeBtn").textContent = s.wipe;
-  renderCatSeg(); renderList(); renderSummary();
+  $("#reimbNote").textContent = s.reimbCapNote;
+  renderCatSeg(); renderList(); renderSummary(); renderBackupWarn();
 }
 
 function showView(v) {
@@ -305,15 +333,29 @@ function showView(v) {
   window.scrollTo(0, 0);
 }
 
+function renderBackupWarn() {
+  const s = t(); const el = $("#backupWarn");
+  const last = settings.lastExportAt ? new Date(settings.lastExportAt) : null;
+  const stale = records.length > 0 && (!last || (Date.now() - last.getTime()) > 30 * 24 * 60 * 60 * 1000);
+  const dstr = last ? last.toLocaleDateString(lang === "ja" ? "ja-JP" : "en-US") : "";
+  const le = $("#lastExportInfo");
+  if (le) le.textContent = last ? rep(s.lastExport, dstr) : s.lastExportNever;
+  el.classList.toggle("hidden", !stale);
+  if (!stale) { el.innerHTML = ""; return; }
+  el.innerHTML = escapeHtml(last ? rep(s.backupWarnOld, dstr) : s.backupWarnNever) +
+    '<br><button type="button" id="backupGoBtn">' + escapeHtml(s.backupGo) + "</button>";
+  $("#backupGoBtn").addEventListener("click", () => showView("data"));
+}
 function renderList() {
   const s = t();
   $("#curYear").textContent = rep(s.yearLabel, curYear);
   const yr = yearRecs();
   const tt = totals(yr);
   const net = tt.paid - tt.reimb;
-  const pct = Math.min(100, Math.max(0, net / THRESHOLD * 100));
-  const over = net >= THRESHOLD;
-  const ded = Math.max(0, net - THRESHOLD);
+  const TH = threshold();
+  const pct = TH > 0 ? Math.min(100, Math.max(0, net / TH * 100)) : 100;
+  const over = net >= TH;
+  const ded = Math.min(2000000, Math.max(0, net - TH));
   $("#progressCard").innerHTML =
     '<div class="sum-grid">' +
     '<div class="sum-cell"><div class="k">' + s.paidTotal + '</div><div class="v">' + money(tt.paid) + "</div></div>" +
@@ -322,9 +364,18 @@ function renderList() {
     '<div class="progress-wrap"><div class="progress-bar" role="progressbar" aria-label="' + s.progressLabel + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(pct) + '"><div class="progress-fill' + (over ? " over" : "") +
     '" style="width:' + pct + '%"></div></div>' +
     '<div class="progress-label">' + (over
-      ? s.over + '　<span class="big">' + rep(s.estDeduction, money(ded)) + "</span>"
-      : rep(s.toGo, money(THRESHOLD - net))) + "</div></div>";
+      ? rep(s.over, money(TH)) + '　<span class="big">' + rep(s.estDeduction, money(ded)) + "</span>"
+      : rep(s.toGo, money(TH - net), money(TH))) + "</div></div>" +
+    (tt.excess ? '<p class="note">' + rep(s.excessNote, money(tt.excess)) + "</p>" : "") +
+    '<div class="income-row"><label for="fIncome">' + s.lbIncome + '</label>' +
+    '<input type="number" id="fIncome" inputmode="numeric" min="0" value="' + (income() ?? "") + '">' +
+    '<p class="note">' + s.incomeHint + "</p></div>";
 
+  $("#fIncome").addEventListener("change", e => {
+    const v = parseFloat(e.target.value);
+    if (isNaN(v) || v <= 0) delete settings.incomeByYear[curYear]; else settings.incomeByYear[curYear] = v;
+    saveSettings(); renderList(); renderSummary();
+  });
   const persons = [...new Set(yr.map(r => r.person))];
   const chips = [{ k: "all", label: s.all }, ...persons.map(p => ({ k: p, label: p }))];
   $("#personChips").innerHTML = chips.map(c =>
@@ -405,7 +456,7 @@ function aggregate(list) {
   list.forEach(r => {
     const k = r.person + "\u0001" + r.facility + "\u0001" + r.category;
     if (!map.has(k)) map.set(k, { person: r.person, facility: r.facility, category: r.category, amount: 0, reimb: 0 });
-    const a = map.get(k); a.amount += r.amount || 0; a.reimb += r.reimb || 0;
+    const a = map.get(k); a.amount += r.amount || 0; a.reimb += effReimb(r);
   });
   return [...map.values()].sort((a, b) =>
     a.person.localeCompare(b.person, "ja") || a.facility.localeCompare(b.facility, "ja"));
@@ -422,11 +473,12 @@ function renderSummary() {
       : '<tr><td colspan="5" style="text-align:center;color:var(--sub);">-</td></tr>');
   const tt = totals(yr);
   const net = tt.paid - tt.reimb;
-  const ded = Math.min(2000000, Math.max(0, net - THRESHOLD));
+  const TH = threshold();
+  const ded = Math.min(2000000, Math.max(0, net - TH));
   const cell = (k, v, wide) => '<div class="sum-cell' + (wide ? " wide" : "") + '"><div class="k">' + k + '</div><div class="v">' + v + "</div></div>";
   $("#calcGrid").innerHTML =
     cell(s.calcPaid, money(tt.paid)) + cell(s.calcReimb, money(tt.reimb)) +
-    cell(s.calcNet, money(net)) + cell(s.calcBase, money(THRESHOLD)) +
+    cell(s.calcNet, money(net)) + cell(s.calcBase, money(TH)) +
     cell(s.calcDeduction, money(ded), true);
 }
 
@@ -438,6 +490,7 @@ function download(name, text) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   URL.revokeObjectURL(a.href);
+  settings.lastExportAt = new Date().toISOString(); saveSettings(); renderBackupWarn();
 }
 function exportCsv() {
   const rows = [CSV_HEAD.join(",")];
