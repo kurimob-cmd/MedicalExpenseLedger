@@ -12,9 +12,9 @@
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
   :root{
-    --bg:#eef7f5; --card:#ffffff; --ink:#2b3331; --sub:#7d8a86;
-    --accent:#1f9d8a; --accent-dark:#177e6e; --line:#d9eae5;
-    --green:#2e9e5b; --red:#d64545; --blue:#3a7bd5;
+    --bg:#eef7f5; --card:#ffffff; --ink:#2b3331; --sub:#5d6d68;
+    --accent:#177e6e; --accent-dark:#146e60; --line:#d9eae5;
+    --green:#1f7a42; --red:#c23737; --blue:#2f6ab8;
   }
   body{ font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP",sans-serif;
     background:var(--bg); color:var(--ink); min-height:100vh; padding-bottom:96px; }
@@ -85,6 +85,24 @@
   th{ color:var(--sub); font-size:12px; }
   .note{ font-size:12px; color:var(--sub); line-height:1.8; margin-top:10px; }
   .hidden{ display:none !important; }
+
+/* a11y: focus ring / touch targets / reduced motion */
+:focus-visible{outline:3px solid #1a73e8;outline-offset:2px}
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.feedback{border-radius:10px;padding:11px 14px;margin:0 0 12px;font-size:14px;line-height:1.6}
+.feedback[hidden]{display:none}
+.form-err{color:#b93232;font-size:14px;margin-top:12px;min-height:1.4em}
+
+header .lang-btn{min-height:44px;padding:8px 16px}
+.tab,.chip,.seg button{min-height:44px}
+.chips,.tabs,.seg{gap:8px}
+.year-nav button{width:44px;height:44px}
+.badge{font-size:12.5px}
+.note{font-size:12.5px}
+th{font-size:12.5px}
+.sum-cell .k{font-size:12.5px}
+input[type=text],input[type=number],input[type=date],select{min-height:44px}
 </style>
 </head>
 <body>
@@ -93,6 +111,7 @@
   <button class="lang-btn" id="langBtn">EN</button>
 </header>
 <main>
+  <div class="feedback" id="feedback" aria-live="polite" hidden></div>
   <div class="tabs">
     <button class="tab active" data-view="list" id="tabList"></button>
     <button class="tab" data-view="summary" id="tabSummary"></button>
@@ -102,9 +121,9 @@
   <!-- 記録 -->
   <section class="view active" id="view-list">
     <div class="year-nav">
-      <button id="prevYear">‹</button>
+      <button id="prevYear" aria-label="前の年 / Previous year">‹</button>
       <div class="cur" id="curYear"></div>
-      <button id="nextYear">›</button>
+      <button id="nextYear" aria-label="次の年 / Next year">›</button>
     </div>
     <div class="card" id="progressCard"></div>
     <div class="chips" id="personChips"></div>
@@ -115,19 +134,20 @@
   <section class="view" id="view-edit">
     <div class="card">
       <div class="grid2">
-        <div><label id="lbDate"></label><input type="date" id="fDate"></div>
-        <div><label id="lbPerson"></label><input type="text" id="fPerson" list="personList" maxlength="30"><datalist id="personList"></datalist></div>
+        <div><label id="lbDate" for="fDate"></label><input type="date" id="fDate"></div>
+        <div><label id="lbPerson" for="fPerson"></label><input type="text" id="fPerson" list="personList" maxlength="30"><datalist id="personList"></datalist></div>
       </div>
-      <label id="lbFacility"></label>
+      <label id="lbFacility" for="fFacility"></label>
       <input type="text" id="fFacility" list="facilityList" maxlength="50"><datalist id="facilityList"></datalist>
       <label id="lbCategory"></label>
-      <div class="seg" id="fCategory"></div>
+      <div class="seg" id="fCategory" role="group" aria-labelledby="lbCategory"></div>
       <div class="grid2">
-        <div><label id="lbAmount"></label><input type="number" id="fAmount" inputmode="numeric" min="0"></div>
-        <div><label id="lbReimb"></label><input type="number" id="fReimb" inputmode="numeric" min="0"></div>
+        <div><label id="lbAmount" for="fAmount"></label><input type="number" id="fAmount" inputmode="numeric" min="0"></div>
+        <div><label id="lbReimb" for="fReimb"></label><input type="number" id="fReimb" inputmode="numeric" min="0"></div>
       </div>
-      <label id="lbMemo"></label>
+      <label id="lbMemo" for="fMemo"></label>
       <textarea id="fMemo" maxlength="200"></textarea>
+      <div class="form-err" id="formErr" aria-live="polite"></div>
       <button class="btn primary" id="saveBtn"></button>
       <button class="btn ghost" id="cancelBtn"></button>
       <button class="btn danger hidden" id="deleteBtn"></button>
@@ -138,7 +158,7 @@
   <section class="view" id="view-summary">
     <div class="card">
       <h3 id="aggTitle" style="font-size:15px;margin-bottom:8px;"></h3>
-      <div style="overflow-x:auto;"><table id="aggTable"></table></div>
+      <div class="table-wrap"><table id="aggTable"></table></div>
       <p class="note" id="aggNote"></p>
     </div>
     <div class="card">
@@ -161,7 +181,7 @@
     </div>
   </section>
 </main>
-<button class="fab" id="fab">＋</button>
+<button class="fab" id="fab" aria-label="記録を追加 / Add record">＋</button>
 <script>
 "use strict";
 const $ = s => document.querySelector(s);
@@ -180,7 +200,7 @@ const STR = {
     emptyYear: "この年の記録はありません。",
     yearLabel: "{0}年",
     paidTotal: "支払った医療費", reimbTotal: "補てん額", netLabel: "差引",
-    toGo: "10万円まであと {0}", over: "10万円を超えています",
+    toGo: "10万円まであと {0}", over: "10万円を超えています", progressLabel: "医療費控除の目安10万円までの進み具合",
     estDeduction: "控除額の目安 {0}",
     lbDate: "支払日", lbPerson: "受診した人", lbFacility: "病院・薬局など", lbCategory: "医療費の区分",
     lbAmount: "支払った金額（円）", lbReimb: "補てん額（円）", lbMemo: "メモ",
@@ -210,7 +230,7 @@ const STR = {
     emptyYear: "No records for this year.",
     yearLabel: "{0}",
     paidTotal: "Total paid", reimbTotal: "Reimbursed", netLabel: "Net",
-    toGo: "{0} to reach ¥100,000", over: "Over ¥100,000",
+    toGo: "{0} to reach ¥100,000", over: "Over ¥100,000", progressLabel: "Progress toward the ¥100,000 medical expense deduction threshold",
     estDeduction: "Est. deduction {0}",
     lbDate: "Date paid", lbPerson: "Person treated", lbFacility: "Hospital / pharmacy", lbCategory: "Category",
     lbAmount: "Amount paid (JPY)", lbReimb: "Reimbursed (JPY)", lbMemo: "Memo",
@@ -299,7 +319,7 @@ function renderList() {
     '<div class="sum-cell"><div class="k">' + s.paidTotal + '</div><div class="v">' + money(tt.paid) + "</div></div>" +
     '<div class="sum-cell"><div class="k">' + s.reimbTotal + '</div><div class="v">' + money(tt.reimb) + "</div></div>" +
     "</div>" +
-    '<div class="progress-wrap"><div class="progress-bar"><div class="progress-fill' + (over ? " over" : "") +
+    '<div class="progress-wrap"><div class="progress-bar" role="progressbar" aria-label="' + s.progressLabel + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(pct) + '"><div class="progress-fill' + (over ? " over" : "") +
     '" style="width:' + pct + '%"></div></div>' +
     '<div class="progress-label">' + (over
       ? s.over + '　<span class="big">' + rep(s.estDeduction, money(ded)) + "</span>"
@@ -319,14 +339,14 @@ function renderList() {
   const box = $("#recList");
   if (!shown.length) { box.innerHTML = '<div class="empty">' + (records.length ? s.emptyYear : s.empty) + "</div>"; return; }
   box.innerHTML = shown.map(r =>
-    '<div class="card rec" data-id="' + r.id + '"><div class="row1"><div class="fac">' + escapeHtml(r.facility) +
+    '<div class="card rec" tabindex="0" role="button" data-id="' + r.id + '"><div class="row1"><div class="fac">' + escapeHtml(r.facility) +
     '</div><div class="amt">' + money(r.amount) + "</div></div>" +
     '<div class="meta"><span class="badge">' + escapeHtml(r.person) + '</span>' +
     '<span class="badge cat">' + s.cat[r.category] + "</span>" +
     "<span>" + (r.date || "") + "</span>" +
     (r.reimb ? "<span>" + s.reimbTotal + " " + money(r.reimb) + "</span>" : "") +
     (r.memo ? "<span>" + escapeHtml(r.memo) + "</span>" : "") + "</div></div>").join("");
-  box.querySelectorAll(".rec").forEach(el => el.addEventListener("click", () => openEdit(el.dataset.id)));
+  box.querySelectorAll(".rec").forEach(el => { el.addEventListener("click", () => openEdit(el.dataset.id)); el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openEdit(el.dataset.id); } }); });
 }
 
 function renderCatSeg() {
@@ -366,7 +386,7 @@ function saveRecord() {
   const person = $("#fPerson").value.trim();
   const facility = $("#fFacility").value.trim();
   const amount = num("#fAmount");
-  if (!person || !facility || !amount) { alert(s.needFields); return; }
+  if (!person || !facility || !amount) { showFormError(s.needFields); return; }
   const rec = {
     id: editingId || uid(),
     createdAt: editingId ? (records.find(x => x.id === editingId)?.createdAt || Date.now()) : Date.now(),
@@ -467,7 +487,7 @@ function importCsv(text) {
   if (!parsed.length) throw new Error("no rows");
   if (records.length && confirm(s.confirmImportReplace)) records = parsed; else records = records.concat(parsed);
   save(); renderList(); renderSummary();
-  alert(rep(s.imported, parsed.length));
+  showFeedback(rep(s.imported, parsed.length), false);
 }
 
 document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => showView(b.dataset.view)));
@@ -486,7 +506,7 @@ $("#csvImportBtn").addEventListener("click", () => $("#csvFile").click());
 $("#csvFile").addEventListener("change", e => {
   const f = e.target.files[0]; if (!f) return;
   const rd = new FileReader();
-  rd.onload = () => { try { importCsv(String(rd.result)); } catch (err) { alert(t().importFailed); } };
+  rd.onload = () => { try { importCsv(String(rd.result)); } catch (err) { showFeedback(t().importFailed, true); } };
   rd.readAsText(f); e.target.value = "";
 });
 $("#wipeBtn").addEventListener("click", () => {
@@ -500,5 +520,39 @@ $("#langBtn").addEventListener("click", () => {
 applyLang();
 </script>
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "6eab04615e0d4e8c944a2d7a89e90d4f"}'></script><!-- End Cloudflare Web Analytics -->
+
+<script>
+/* a11y helpers: aria-pressed sync + inline feedback (aria-live) */
+(function(){
+  var SEL='button.chip,button.tab,.seg button,.lang-toggle button,#favFilter';
+  function sync(el){ if(el.matches&&el.matches(SEL)) el.setAttribute('aria-pressed', (el.classList.contains('on')||el.classList.contains('active'))?'true':'false'); }
+  function syncAll(root){ (root.querySelectorAll?root:document).querySelectorAll(SEL).forEach(sync); if(root!==document) sync(root); }
+  syncAll(document);
+  new MutationObserver(function(muts){
+    muts.forEach(function(m){
+      if(m.type==='attributes') sync(m.target);
+      m.addedNodes&&m.addedNodes.forEach(function(n){ if(n.nodeType===1) syncAll(n); });
+    });
+  }).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class']});
+  window.showFeedback=function(msg,isError){
+    var el=document.getElementById('feedback');
+    if(!el){ el=document.createElement('div'); el.id='feedback'; el.className='feedback'; el.setAttribute('aria-live','polite'); document.body.prepend(el); }
+    el.hidden=false;
+    el.style.background=isError?'#fdecec':'#e8f5ec';
+    el.style.color=isError?'#8f1d1d':'#14532d';
+    el.style.border='1px solid '+(isError?'#e5a3a3':'#9fd3ae');
+    el.textContent='';
+    requestAnimationFrame(function(){ el.textContent=msg; el.scrollIntoView({block:'nearest'}); });
+  };
+  window.showFormError=function(msg){
+    var el=document.getElementById('formErr');
+    if(el){ el.textContent=''; requestAnimationFrame(function(){ el.textContent=msg; }); var f=document.querySelector('#view-edit input'); if(f) f.focus(); }
+    else window.showFeedback(msg,true);
+  };
+  var editView=document.getElementById('view-edit');
+  if(editView) new MutationObserver(function(){ if(editView.classList.contains('active')){ var e=document.getElementById('formErr'); if(e) e.textContent=''; } })
+    .observe(editView,{attributes:true,attributeFilter:['class']});
+})();
+</script>
 </body>
 </html>
